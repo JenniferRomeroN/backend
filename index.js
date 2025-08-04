@@ -1,16 +1,46 @@
 const express = require('express');
 const cors = require('cors');
 const axios = require('axios');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+
+
+
+
 require('dotenv').config();
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
+
+// Ruta de prueba
+app.get('/', (req, res) => {
+  res.send('Servidor funcionando correctamente ✅');
+});
+
+app.get('/api/clientes', async (req, res) => {
+  try {
+    const { data } = await axios.get(`${process.env.SUPABASE_URL}/rest/v1/clientes`, {
+      headers: {
+        apikey: process.env.SUPABASE_KEY,
+        Authorization: `Bearer ${process.env.SUPABASE_KEY}`
+      }
+    });
+
+    res.status(200).json(data);
+  } catch (error) {
+    console.error('❌ ERROR al obtener clientes:', error.response?.data || error.message);
+    res.status(500).json({ message: 'Error al obtener clientes' });
+  }
+});
+
+
 // 👉 Guardar nuevo cliente
 app.post('/api/clientes', async (req, res) => {
   const { nombreCompleto, direccion, telefono, correo, contacto, etapa } = req.body;
 
+   console.log('📥 Datos recibidos para nuevo cliente:', req.body); // 👈 Agrega esto
   try {
     const response = await axios.post(
       `${process.env.SUPABASE_URL}/rest/v1/clientes`,
@@ -227,11 +257,13 @@ app.delete('/api/clientes/:id', async (req, res) => {
   }
 });
 
+
 app.post('/api/cambiarEstado', async (req, res) => {
   const { id, nuevoEstado } = req.body;
 
   try {
-    await axios.patch(
+    // 1. Actualizar estado
+    const { data } = await axios.patch(
       `${process.env.SUPABASE_URL}/rest/v1/laboratorio?id=eq.${id}`,
       { estatus: nuevoEstado },
       {
@@ -244,15 +276,145 @@ app.post('/api/cambiarEstado', async (req, res) => {
       }
     );
 
-    // Aquí podrías enviar correo si quieres...
+    const laboratorio = data[0];
 
-    res.status(200).json({ message: 'Estado actualizado correctamente' });
+    // 2. Obtener correo del cliente
+    const clienteId = laboratorio.cliente_id;
+
+    const clienteRes = await axios.get(
+      `${process.env.SUPABASE_URL}/rest/v1/clientes?id=eq.${clienteId}`,
+      {
+        headers: {
+          apikey: process.env.SUPABASE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_KEY}`
+        }
+      }
+    );
+
+    const cliente = clienteRes.data[0];
+    if (!cliente) throw new Error('Cliente no encontrado');
+
+    // 3. Construir mensaje del correo
+    let asunto = 'Actualización de estado';
+    let mensaje = `<p>Hola <strong>${cliente.nombreCompleto}</strong>, tu estado ahora es: ${nuevoEstado}</p>`;
+
+    // 4. Enviar correo con Resend
+    await axios.post('https://api.resend.com/emails', {
+      from: 'nia.german07@gmail.com',
+      to: cliente.correo,
+      subject: asunto,
+      html: mensaje
+    }, {
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      }
+    });
+
+    res.status(200).json({ message: 'Estado actualizado y correo enviado' });
   } catch (error) {
     console.error("❌ ERROR cambiando estado:", error.response?.data || error.message);
-    res.status(500).json({ message: 'Error al actualizar estado' });
+    res.status(500).json({ message: 'Error al actualizar estado o enviar correo' });
   }
 });
 
 app.listen(3000, () => {
   console.log('✅ Servidor corriendo en http://localhost:3000');
+});
+
+//Bitacora
+app.get('/api/bitacora', async (req, res) => {
+  try {
+    const response = await axios.get(`${process.env.SUPABASE_URL}/rest/v1/laboratorio?select=id,status,created_at,equipo,falla`, {
+      headers: {
+        apikey: process.env.SUPABASE_KEY,
+        Authorization: `Bearer ${process.env.SUPABASE_KEY}`
+      }
+    });
+
+    res.status(200).json(response.data);
+  } catch (error) {
+    console.error("❌ ERROR obteniendo bitácora:", error.response?.data || error.message);
+    res.status(500).json({ message: 'Error al obtener bitácora' });
+  }
+});
+
+
+// Registro de usuario
+app.post('/api/register', async (req, res) => {
+  const { correo, contrasena } = req.body;
+
+  if (!correo || !contrasena) {
+    return res.status(400).json({ message: 'Correo y contraseña requeridos' });
+  }
+
+  try {
+    // Verifica si ya existe
+    const { data: existentes } = await axios.get(`${process.env.SUPABASE_URL}/rest/v1/login?correo=eq.${correo}`, {
+      headers: {
+        apikey: process.env.SUPABASE_KEY,
+        Authorization: `Bearer ${process.env.SUPABASE_KEY}`
+      }
+    });
+
+    if (existentes.length > 0) {
+      return res.status(409).json({ message: 'El usuario ya existe' });
+    }
+
+    const hash = await bcrypt.hash(contrasena, 10);
+
+    const { data } = await axios.post(
+      `${process.env.SUPABASE_URL}/rest/v1/login`,
+      {
+        correo,
+        contrasena: hash
+      },
+      {
+        headers: {
+          apikey: process.env.SUPABASE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation'
+        }
+      }
+    );
+
+    res.status(201).json({ message: 'Usuario registrado', data });
+  } catch (error) {
+    console.error('❌ Error en /api/register:', error.response?.data || error.message);
+    res.status(500).json({ message: 'Error al registrar usuario' });
+  }
+});
+
+//Login
+app.post('/api/login', async (req, res) => {
+  const { correo, contrasena} = req.body;
+
+  try {
+    const { data } = await axios.get(`${process.env.SUPABASE_URL}/rest/v1/login?correo=eq.${correo}&select=*`, {
+      headers: {
+        apikey: process.env.SUPABASE_KEY,
+        Authorization: `Bearer ${process.env.SUPABASE_KEY}`
+      }
+    });
+
+    const usuario = data[0];
+
+    if (!usuario) return res.status(401).json({ message: 'Correo no registrado' });
+
+    const match = await bcrypt.compare(contrasena, usuario.contrasena);
+
+    if (!match) return res.status(401).json({ message: 'Contraseña incorrecta' });
+
+    const token = jwt.sign(
+  { id: usuario.id, correo: usuario.correo },
+  process.env.JWT_SECRET, 
+  { expiresIn: '2h' }
+);
+
+    res.status(200).json({ token, usuario: { id: usuario.id, correo: usuario.correo } });
+  } catch (err) {
+    console.error('Error en login:', err.message);
+    res.status(500).json({ message: 'Error en el servidor' });
+  }
 });
