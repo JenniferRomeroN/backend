@@ -3,21 +3,25 @@ const cors = require('cors');
 const axios = require('axios');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-
-
-
+const PDFDocument = require('pdfkit');
+const path = require('path');
 
 require('dotenv').config();
+
+// ⬇️ FALTABA ESTO
+const { createClient } = require('@supabase/supabase-js');
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 
-// Ruta de prueba
-app.get('/', (req, res) => {
-  res.send('Servidor funcionando correctamente ✅');
-});
+
+// // Ruta de prueba
+// app.get('/', (req, res) => {
+//   res.send('Servidor funcionando correctamente ✅');
+// });
 
 app.get('/api/clientes', async (req, res) => {
   try {
@@ -172,7 +176,9 @@ app.post('/api/domicilio', async (req, res) => {
 app.post('/api/laboratorio', async (req, res) => {
   const {
     cliente_id,
+    equipo,
     tipoDeServicio,
+    falla,
     reparacion,
     instalacion,
     garantia,
@@ -180,12 +186,16 @@ app.post('/api/laboratorio', async (req, res) => {
     status
   } = req.body;
 
+    console.log('📥 Datos recibidos:', req.body); // 👈 Añade esto
+
   try {
     const response = await axios.post(
       `${process.env.SUPABASE_URL}/rest/v1/laboratorio`,
       {
         cliente_id,
+        equipo,
         tipoDeServicio,
+        falla,
         reparacion,
         instalacion,
         garantia,
@@ -323,7 +333,7 @@ app.listen(3000, () => {
 });
 
 //Bitacora
-app.get('/api/bitacora', async (req, res) => {
+app.get('/api/laboratorio', async (req, res) => {
   try {
     const response = await axios.get(`${process.env.SUPABASE_URL}/rest/v1/laboratorio?select=id,status,created_at,equipo,falla`, {
       headers: {
@@ -338,6 +348,7 @@ app.get('/api/bitacora', async (req, res) => {
     res.status(500).json({ message: 'Error al obtener bitácora' });
   }
 });
+
 
 
 // Registro de usuario
@@ -417,4 +428,92 @@ app.post('/api/login', async (req, res) => {
     console.error('Error en login:', err.message);
     res.status(500).json({ message: 'Error en el servidor' });
   }
+});
+
+app.get('/api/pdf/laboratorio/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const { data: salida, error } = await supabase
+      .from('laboratorio')
+      .select('*, clientes(nombreCompleto, direccion, correo, telefono)')
+      .eq('id', id)
+      .single();
+
+    if (error || !salida) return res.status(404).json({ message: 'Registro no encontrado' });
+
+    const doc = new PDFDocument({ margin: 50 });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename=salida_atencion.pdf');
+    doc.pipe(res);
+
+    const logoPath = path.join(__dirname, './assets/logo.png');
+    doc.image(logoPath, 50, 40, { width: 100 });
+    doc.fontSize(10).text(`Fecha: ${new Date(salida.created_at).toLocaleDateString()}`, 400, 50, { align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(16).text('SALIDA DE ATENCIÓN', 0, 100, { align: 'center' });
+
+    let y = 140;
+    const label = (t, x, y) => doc.font('Helvetica').fontSize(9).text(t, x, y);
+    const campo = (v, x, y, w) => {
+      doc.rect(x, y - 2, w, 18).stroke();
+      doc.font('Helvetica').fontSize(10).text(v, x + 5, y + 3, { width: w - 10 });
+    };
+
+    const cliente = salida.clientes || {};
+    doc.font('Helvetica-Bold').fontSize(11).text('DATOS DEL CLIENTE', 0, y, { align: 'center' });
+    y += 22;
+    label('Cliente', 50, y); campo(cliente.nombreCompleto || '', 110, y, 180);
+    label('Num. Control', 320, y); campo(salida.id, 420, y, 100);
+    y += 22;
+    label('Dirección', 50, y); campo(cliente.direccion || '', 110, y, 410);
+    y += 22;
+    label('Correo', 50, y); campo(cliente.correo || '', 110, y, 250);
+    label('Teléfono', 370, y); campo(cliente.telefono || '', 430, y, 100);
+
+    y += 35;
+    doc.font('Helvetica-Bold').fontSize(11).text('DATOS DEL EQUIPO', 0, y, { align: 'center' });
+    y += 22;
+    label('Recibió', 50, y); campo('TÉCNICO', 110, y, 180);
+    label('Fecha Salida', 320, y); campo(new Date(salida.created_at).toLocaleString(), 420, y, 130);
+    y += 22;
+    label('Equipo', 50, y); campo(salida.equipo || '', 110, y, 180);
+    label('Marca', 320, y); campo(salida.marca || '', 420, y, 130);
+    y += 22;
+    label('Modelo', 50, y); campo(salida.modelo || '', 110, y, 180);
+    label('Num. Serie', 320, y); campo(salida.numeroSerie || '', 420, y, 130);
+    y += 22;
+    label('Accesorios', 50, y); campo(salida.accesorios || '', 110, y, 440);
+    y += 22;
+    label('Observaciones', 50, y); campo(salida.observaciones || salida.falla || '', 110, y, 440);
+
+    y += 40;
+    doc.font('Helvetica-Bold').fontSize(11).text('CONDICIONES DE ENTREGA', 0, y, { align: 'center' });
+    y += 18;
+    doc.font('Helvetica').fontSize(9).text(
+      `- El cliente fue informado del estado del equipo tras la atención.\n` +
+      `- Se realizó revisión de funcionamiento y se entrega a conformidad.`,
+      50, y, { width: 500, lineGap: 2 }
+    );
+
+    y += 40;
+    doc.font('Helvetica').fontSize(10).text('_____________________________', 0, y, { align: 'center' });
+    doc.font('Helvetica').fontSize(8).text('Firma de conformidad del Cliente', 0, y + 12, { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(9).text(cliente.nombreCompleto || '', 0, y + 24, { align: 'center' });
+
+    doc.end();
+  } catch (error) {
+    console.error('❌ Error al generar PDF:', error.message);
+    res.status(500).json({ message: 'Error al generar PDF' });
+  }
+});
+
+const angularDist = 'C:/Users/niage/Downloads/sistemaDeReportes-Jennifer/dist/sistema-de-reportes/browser';
+
+app.use(express.static(angularDist));
+
+app.get('*', (req, res) => {
+  res.sendFile(path.join(angularDist, 'index.csr.html'));
+});
+
+app.listen(4000, () => {
+  console.log('✅ App Angular servida en http://localhost:4000');
 });
