@@ -14,7 +14,7 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+ app.use(express.json());
 
 
 
@@ -34,7 +34,7 @@ app.get('/api/clientes', async (req, res) => {
 
     res.status(200).json(data);
   } catch (error) {
-    console.error('❌ ERROR al obtener clientes:', error.response?.data || error.message);
+    console.error('❌ ERROR al obtener clientes', error.response?.data || error.message);
     res.status(500).json({ message: 'Error al obtener clientes' });
   }
 });
@@ -44,7 +44,7 @@ app.get('/api/clientes', async (req, res) => {
 app.post('/api/clientes', async (req, res) => {
   const { nombreCompleto, direccion, telefono, correo, contacto, etapa } = req.body;
 
-   console.log('📥 Datos recibidos para nuevo cliente:', req.body); // 👈 Agrega esto
+   console.log('📥 Datos recibidos para nuevo cliente', req.body); // 👈 Agrega esto
   try {
     const response = await axios.post(
       `${process.env.SUPABASE_URL}/rest/v1/clientes`,
@@ -186,7 +186,7 @@ app.post('/api/laboratorio', async (req, res) => {
     status
   } = req.body;
 
-    console.log('📥 Datos recibidos:', req.body); // 👈 Añade esto
+  console.log('📥 Datos recibidos:', req.body); // 👈 Esto ya lo tienes
 
   try {
     const response = await axios.post(
@@ -213,11 +213,68 @@ app.post('/api/laboratorio', async (req, res) => {
     );
 
     res.status(200).json({ message: '🔬 Laboratorio guardado con éxito', data: response.data });
+
   } catch (error) {
+    // 🔴 Aquí es donde debes modificar el bloque catch:
     console.error("❌ ERROR en /api/laboratorio:", error.response?.data || error.message);
-    res.status(500).json({ message: 'Error al guardar laboratorio' });
+    
+    // 👇 AGREGA ESTA RESPUESTA para que el frontend vea el error real:
+    res.status(500).json({ 
+      message: 'Error al guardar laboratorio',
+      supabase: error.response?.data || error.message
+    });
   }
 });
+
+
+// // 👉 Guardar laboratorio
+// app.post('/api/laboratorio', async (req, res) => {
+//   const {
+//     cliente_id,
+//     equipo,
+//     tipoDeServicio,
+//     falla,
+//     reparacion,
+//     instalacion,
+//     garantia,
+//     prioridad,
+//     status
+//   } = req.body;
+
+//     console.log('📥 Datos recibidos:', req.body); // 👈 Añade esto
+
+//   try {
+//     const response = await axios.post(
+//       `${process.env.SUPABASE_URL}/rest/v1/laboratorio`,
+//       {
+//         cliente_id,
+//         equipo,
+//         tipoDeServicio,
+//         falla,
+//         reparacion,
+//         instalacion,
+//         garantia,
+//         prioridad,
+//         status
+//       },
+//       {
+//         headers: {
+//           apikey: process.env.SUPABASE_KEY,
+//           Authorization: `Bearer ${process.env.SUPABASE_KEY}`,
+//           'Content-Type': 'application/json',
+//           Prefer: 'return=representation',
+//         }
+//       }
+//     );
+
+    
+
+//     res.status(200).json({ message: '🔬 Laboratorio guardado con éxito', data: response.data });
+//   } catch (error) {
+//     console.error("❌ ERROR en /api/laboratorio:", error.response?.data || error.message);
+//     res.status(500).json({ message: 'Error al guardar laboratorio' });
+//   }
+// });
 
 // 👉 Eliminar cliente y sus registros de laboratorio
 app.delete('/api/clientes/:id', async (req, res) => {
@@ -310,7 +367,7 @@ app.post('/api/cambiarEstado', async (req, res) => {
 
     // 4. Enviar correo con Resend
     await axios.post('https://api.resend.com/emails', {
-      from: 'nia.german07@gmail.com',
+      from: 'conexionpc@gmail.com',
       to: cliente.correo,
       subject: asunto,
       html: mensaje
@@ -430,90 +487,121 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
+//pdf salida atencion
+function drawCampo(doc, label, value, x, y, width) {
+  doc.font('Helvetica').fontSize(9).text(label, x, y);
+  doc.rect(x, y + 12, width, 18).stroke();
+  doc.font('Helvetica').fontSize(10).text(value || '', x + 5, y + 15, { width: width - 10 });
+}
+
 app.get('/api/pdf/laboratorio/:id', async (req, res) => {
   const { id } = req.params;
+
   try {
+    // 🔍 Buscar datos en Supabase
     const { data: salida, error } = await supabase
       .from('laboratorio')
-      .select('*, clientes(nombreCompleto, direccion, correo, telefono)')
+      .select(`*, clientes(*), ensambles(*), ensamble_componentes(nombre, serie)`)
       .eq('id', id)
       .single();
 
-    if (error || !salida) return res.status(404).json({ message: 'Registro no encontrado' });
+    if (error || !salida) {
+      return res.status(404).json({ message: 'Salida no encontrada' });
+    }
 
     const doc = new PDFDocument({ margin: 50 });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename=salida_atencion.pdf');
     doc.pipe(res);
 
-    const logoPath = path.join(__dirname, './assets/logo.png');
+    // 📌 Logo y título
+    const logoPath = path.join(__dirname, '../assets/logo.png');
     doc.image(logoPath, 50, 40, { width: 100 });
-    doc.fontSize(10).text(`Fecha: ${new Date(salida.created_at).toLocaleDateString()}`, 400, 50, { align: 'right' });
-    doc.font('Helvetica-Bold').fontSize(16).text('SALIDA DE ATENCIÓN', 0, 100, { align: 'center' });
+    doc.fontSize(10).text(`Fecha: ${new Date().toLocaleDateString()}`, 400, 50, { align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(16).text(`SALIDA DEL EQUIPO #${salida.id}`, 0, 100, { align: 'center' });
 
+    // 📌 Datos del Cliente
     let y = 140;
-    const label = (t, x, y) => doc.font('Helvetica').fontSize(9).text(t, x, y);
-    const campo = (v, x, y, w) => {
-      doc.rect(x, y - 2, w, 18).stroke();
-      doc.font('Helvetica').fontSize(10).text(v, x + 5, y + 3, { width: w - 10 });
-    };
-
-    const cliente = salida.clientes || {};
     doc.font('Helvetica-Bold').fontSize(11).text('DATOS DEL CLIENTE', 0, y, { align: 'center' });
-    y += 22;
-    label('Cliente', 50, y); campo(cliente.nombreCompleto || '', 110, y, 180);
-    label('Num. Control', 320, y); campo(salida.id, 420, y, 100);
-    y += 22;
-    label('Dirección', 50, y); campo(cliente.direccion || '', 110, y, 410);
-    y += 22;
-    label('Correo', 50, y); campo(cliente.correo || '', 110, y, 250);
-    label('Teléfono', 370, y); campo(cliente.telefono || '', 430, y, 100);
+    y += 25;
+    drawCampo(doc, 'Cliente', salida.clientes?.nombreCompleto, 50, y, 200);
+    drawCampo(doc, 'Num. Control', salida.id, 300, y, 130);
+    y += 25;
+    drawCampo(doc, 'Dirección', salida.clientes?.direccion, 50, y, 380);
+    y += 25;
+    drawCampo(doc, 'Correo', salida.clientes?.correo, 50, y, 250);
+    drawCampo(doc, 'Teléfono', salida.clientes?.telefono, 330, y, 130);
 
-    y += 35;
-    doc.font('Helvetica-Bold').fontSize(11).text('DATOS DEL EQUIPO', 0, y, { align: 'center' });
-    y += 22;
-    label('Recibió', 50, y); campo('TÉCNICO', 110, y, 180);
-    label('Fecha Salida', 320, y); campo(new Date(salida.created_at).toLocaleString(), 420, y, 130);
-    y += 22;
-    label('Equipo', 50, y); campo(salida.equipo || '', 110, y, 180);
-    label('Marca', 320, y); campo(salida.marca || '', 420, y, 130);
-    y += 22;
-    label('Modelo', 50, y); campo(salida.modelo || '', 110, y, 180);
-    label('Num. Serie', 320, y); campo(salida.numeroSerie || '', 420, y, 130);
-    y += 22;
-    label('Accesorios', 50, y); campo(salida.accesorios || '', 110, y, 440);
-    y += 22;
-    label('Observaciones', 50, y); campo(salida.observaciones || salida.falla || '', 110, y, 440);
-
+    // 📌 Datos del equipo
     y += 40;
+    doc.font('Helvetica-Bold').fontSize(11).text('DATOS DEL EQUIPO', 0, y, { align: 'center' });
+    y += 25;
+    drawCampo(doc, 'Recibió', salida.entrego || 'TÉCNICO', 50, y, 200);
+    drawCampo(doc, 'Fecha Salida', salida.fecha_salida || salida.created_at, 300, y, 180);
+    y += 25;
+    drawCampo(doc, 'Equipo', salida.equipo, 50, y, 200);
+    drawCampo(doc, 'Marca', salida.marca, 300, y, 180);
+    y += 25;
+    drawCampo(doc, 'Modelo', salida.modelo, 50, y, 200);
+    drawCampo(doc, 'Num. Serie', salida.numero_serie, 300, y, 180);
+    y += 25;
+    drawCampo(doc, 'Accesorios', salida.accesorios, 50, y, 430);
+    y += 25;
+    drawCampo(doc, 'Observaciones', salida.observaciones || salida.falla, 50, y, 430);
+
+    // 🧩 Componentes del ensamble
+    y += 40;
+    doc.font('Helvetica-Bold').fontSize(11).text('REFACCIONES', 0, y, { align: 'center' });
+    y += 25;
+    doc.font('Helvetica-Bold').fontSize(9).text('Nombre', 50, y);
+    doc.text('Serie', 300, y);
+    y += 15;
+
+    if (salida.ensamble_componentes?.length) {
+      salida.ensamble_componentes.forEach((c) => {
+        doc.font('Helvetica').fontSize(9).text(c.nombre || '', 50, y);
+        doc.text(c.serie || '', 300, y);
+        y += 15;
+      });
+    }
+
+    // 📌 Condiciones
+    y += 25;
     doc.font('Helvetica-Bold').fontSize(11).text('CONDICIONES DE ENTREGA', 0, y, { align: 'center' });
-    y += 18;
+    y += 20;
     doc.font('Helvetica').fontSize(9).text(
-      `- El cliente fue informado del estado del equipo tras la atención.\n` +
-      `- Se realizó revisión de funcionamiento y se entrega a conformidad.`,
+      '- El cliente fue informado del estado del equipo tras la atención.\n' +
+      '- Se realizó revisión de funcionamiento y se entrega a conformidad.',
       50, y, { width: 500, lineGap: 2 }
     );
 
-    y += 40;
+    // 📌 Firma
+    y += 50;
     doc.font('Helvetica').fontSize(10).text('_____________________________', 0, y, { align: 'center' });
     doc.font('Helvetica').fontSize(8).text('Firma de conformidad del Cliente', 0, y + 12, { align: 'center' });
-    doc.font('Helvetica-Bold').fontSize(9).text(cliente.nombreCompleto || '', 0, y + 24, { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(9).text(salida.clientes?.nombreCompleto, 0, y + 24, { align: 'center' });
 
     doc.end();
-  } catch (error) {
-    console.error('❌ Error al generar PDF:', error.message);
-    res.status(500).json({ message: 'Error al generar PDF' });
+  } catch (err) {
+    console.error('Error al generar PDF:', err.message);
+    res.status(500).json({ message: 'Error interno al generar PDF' });
   }
 });
+
+
 
 const angularDist = 'C:/Users/niage/Downloads/sistemaDeReportes-Jennifer/dist/sistema-de-reportes/browser';
 
 app.use(express.static(angularDist));
 
 app.get('*', (req, res) => {
-  res.sendFile(path.join(angularDist, 'index.csr.html'));
+  res.sendFile(path.join(angularDist, 'index.html'));
 });
 
-app.listen(4000, () => {
-  console.log('✅ App Angular servida en http://localhost:4000');
-});
+
+
+
+
+// app.listen(4000, () => {
+//   console.log('✅ App Angular servida en http://localhost:4000');
+// });
